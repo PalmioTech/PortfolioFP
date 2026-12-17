@@ -371,6 +371,7 @@
     if (!formMessage) return;
     formMessage.textContent = msg;
     formMessage.className = 'form-message ' + type;
+    document.dispatchEvent(new CustomEvent('fp:sound', { detail: type }));
     formMessage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     setTimeout(() => {
       formMessage.className = 'form-message';
@@ -1918,3 +1919,322 @@
     }
     if (location.hash === '#preventivo-selfcheck') runSelfCheck();
   })();
+
+/* ============================================================
+   MICRO-SUONI — Web Audio sintetizzato (nessun file audio)
+   Spenti di default: si attivano dal pulsante altoparlante nella
+   navbar (accanto al tema). La scelta resta salvata (localStorage).
+   I browser fanno partire l'audio solo dopo un clic/tasto: prima di
+   quello i suoni di hover vengono saltati, mai accodati.
+   ============================================================ */
+(function () {
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+
+  var KEY = 'fp-sound';
+  var enabled = false;
+  try { enabled = localStorage.getItem(KEY) === 'on'; } catch (e) { /* storage bloccato */ }
+
+  var ctx = null, master = null, noiseBuf = null;
+
+  function ensureCtx() {
+    if (!ctx) {
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.9;
+      master.connect(ctx.destination);
+    }
+    if (ctx.state === 'suspended') ctx.resume().catch(function () {});
+    return ctx;
+  }
+
+  // Una nota breve con inviluppo (attacco 5ms, coda esponenziale)
+  function tone(f0, f1, dur, vol, type, delay) {
+    var t = ctx.currentTime + (delay || 0);
+    var osc = ctx.createOscillator();
+    var g = ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  }
+
+  // "Whoosh" del cambio pagina: rumore bianco filtrato che sale
+  function whoosh() {
+    if (!noiseBuf) {
+      noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.4), ctx.sampleRate);
+      var d = noiseBuf.getChannelData(0);
+      for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    var t = ctx.currentTime;
+    var src = ctx.createBufferSource();
+    var bp = ctx.createBiquadFilter();
+    var g = ctx.createGain();
+    src.buffer = noiseBuf;
+    bp.type = 'bandpass'; bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(380, t);
+    bp.frequency.exponentialRampToValueAtTime(2600, t + 0.3);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.07, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+    src.connect(bp); bp.connect(g); g.connect(master);
+    src.start(t); src.stop(t + 0.36);
+  }
+
+  var SOUNDS = {
+    hover:   function () { tone(1900, 1500, 0.035, 0.018, 'sine'); },
+    click:   function () { tone(660, 990, 0.06, 0.05, 'triangle'); tone(1320, 1320, 0.04, 0.018, 'sine', 0.025); },
+    nav:     whoosh,
+    'switch':function () { tone(520, 340, 0.08, 0.055, 'triangle'); },
+    on:      function () { tone(784, 784, 0.08, 0.05, 'triangle'); tone(1175, 1175, 0.1, 0.05, 'triangle', 0.07); },
+    off:     function () { tone(1175, 1175, 0.08, 0.045, 'triangle'); tone(784, 784, 0.1, 0.045, 'triangle', 0.07); },
+    success: function () { tone(784, 784, 0.09, 0.045, 'triangle'); tone(988, 988, 0.09, 0.045, 'triangle', 0.07); tone(1319, 1319, 0.16, 0.045, 'triangle', 0.14); },
+    error:   function () { tone(330, 220, 0.18, 0.05, 'triangle'); }
+  };
+
+  // fromGesture: dentro un clic/tasto il contesto si può avviare; altrimenti
+  // (hover, eventi asincroni) suona solo se l'audio è già sbloccato.
+  function play(name, fromGesture) {
+    var fn = SOUNDS[name];
+    if (!fn) return;
+    if (!ctx) { if (!fromGesture) return; ensureCtx(); }
+    else if (ctx.state !== 'running') { if (!fromGesture) return; ensureCtx(); }
+    try { fn(); } catch (e) { /* audio non disponibile */ }
+  }
+
+  /* ---- Pulsante on/off nella navbar ---- */
+  var SVG_OFF = '<svg class="sound-icon sound-icon--off" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m23 9-6 6M17 9l6 6"/></svg>';
+  var SVG_ON  = '<svg class="sound-icon sound-icon--on" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+
+  var toggleBtn = null;
+  var themeBtn = document.getElementById('themeToggle');
+  var actions = document.querySelector('.navbar__actions');
+  if (themeBtn || actions) {
+    toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'navbar__theme-toggle navbar__sound-toggle';
+    toggleBtn.innerHTML = SVG_OFF + SVG_ON;
+    if (themeBtn) themeBtn.insertAdjacentElement('afterend', toggleBtn);
+    else actions.insertBefore(toggleBtn, actions.firstChild);
+
+    var sync = function () {
+      var label = enabled ? 'Disattiva i suoni' : 'Attiva i suoni';
+      toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      toggleBtn.setAttribute('aria-label', label);
+      toggleBtn.title = label;
+      toggleBtn.classList.toggle('is-on', enabled);
+    };
+    sync();
+
+    toggleBtn.addEventListener('click', function () {
+      enabled = !enabled;
+      try { localStorage.setItem(KEY, enabled ? 'on' : 'off'); } catch (e) { /* storage bloccato */ }
+      sync();
+      play(enabled ? 'on' : 'off', true);
+    });
+  }
+
+  /* ---- Sblocco audio sulle pagine successive ---- */
+  if (enabled) {
+    // Arrivando da una pagina del sito (dopo un clic) Chrome permette di
+    // avviare subito l'audio; negli altri casi aspettiamo il primo gesto.
+    var sameOrigin = false;
+    try { sameOrigin = !!document.referrer && new URL(document.referrer).origin === location.origin; } catch (e) {}
+    if (sameOrigin) ensureCtx();
+    var unlock = function () { if (enabled) ensureCtx(); };
+    ['pointerdown', 'keydown', 'touchstart'].forEach(function (ev) {
+      document.addEventListener(ev, unlock, { once: true, passive: true, capture: true });
+    });
+  }
+
+  /* ---- Hover (solo mouse) ---- */
+  var HOVER_SEL = 'a[href], button, [role="button"], .portfolio-card, .service-card, .service-detail-card, .feature-item, .collab-card, .approach-item, .filter-btn';
+  var lastHover = null, lastHoverAt = 0;
+  document.addEventListener('pointerover', function (e) {
+    if (!enabled || e.pointerType !== 'mouse' || !e.target.closest) return;
+    var t = e.target.closest(HOVER_SEL);
+    if (!t || t === lastHover) return;
+    lastHover = t;
+    var now = performance.now();
+    if (now - lastHoverAt < 70) return;
+    lastHoverAt = now;
+    play('hover', false);
+  }, { passive: true });
+  document.addEventListener('pointerout', function (e) {
+    if (lastHover && !(e.relatedTarget && lastHover.contains(e.relatedTarget))) lastHover = null;
+  }, { passive: true });
+
+  /* ---- Clic ---- */
+  function isPageNav(link) {
+    var href = link.getAttribute('href');
+    if (!href || href.charAt(0) === '#' || /^(mailto|tel):/.test(href) || link.target === '_blank') return false;
+    try {
+      var url = new URL(href, location.href);
+      return url.origin === location.origin &&
+        (url.pathname !== location.pathname || url.search !== location.search);
+    } catch (e) { return false; }
+  }
+
+  document.addEventListener('click', function (e) {
+    if (!enabled || !e.target.closest) return;
+    var el = e.target.closest('a[href], button, [role="button"], label, select, input[type="checkbox"], input[type="radio"]');
+    if (!el || el === toggleBtn) return;
+    if (el === themeBtn) { play('switch', true); return; }
+    if (el.matches('a[href]') && isPageNav(el)) { play('nav', true); return; }
+    play('click', true);
+  });
+
+  /* ---- Esito dei form (evento lanciato da showMessage) ---- */
+  document.addEventListener('fp:sound', function (e) {
+    if (enabled && e.detail) play(e.detail, false);
+  });
+})();
+
+/* ============================================================
+   PARALLASSE — allo scroll (tutti) + col mouse (solo desktop)
+   Usa la proprietà CSS `translate`, separata da `transform`: così
+   non interferisce con reveal, hover, scrub e tilt già esistenti.
+   Spento con prefers-reduced-motion.
+   ============================================================ */
+(function () {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!('translate' in document.documentElement.style)) return;
+  document.documentElement.classList.add('fp-parallax');
+
+  var fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+  // [selettore, velocità allo scroll, spostamento massimo px, spostamento col mouse px]
+  var LAYERS = [
+    ['.hero__glow-1',        -0.12, 60, 0],
+    ['.hero__glow-2',         0.10, 50, 0],
+    ['.cta-section__glow',    0.18, 50, 0],
+    ['.section-label',        0.04,  6, 0],   // poco: sta sopra il titolo
+    ['.service-card__icon, .feature-item__icon, .service-detail-card__icon, .collab-card__icon', -0.06, 12, 6],
+    ['.proj-screenshot',     -0.06, 0, 8]   // max calcolato sull'altezza visibile
+  ];
+
+  var items = [];
+  LAYERS.forEach(function (l) {
+    document.querySelectorAll(l[0]).forEach(function (el) {
+      if (el.closest('.navbar, .page-transition')) return;
+      items.push({
+        el: el,
+        box: el.classList.contains('proj-screenshot') ? (el.parentElement || el) : el,
+        speed: l[1], max: l[2], mouse: l[3],
+        sy: 0, mx: 0, my: 0,      // obiettivi
+        cx: 0, cy: 0,             // valori correnti (smorzati)
+        visible: true
+      });
+    });
+  });
+  if (!items.length) return;
+
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        for (var i = 0; i < items.length; i++) {
+          if (items[i].box === en.target) items[i].visible = en.isIntersecting;
+        }
+      });
+    }, { rootMargin: '200px 0px' });
+    items.forEach(function (it) { it.visible = false; io.observe(it.box); });
+  }
+
+  function clamp(v, m) { return v > m ? m : (v < -m ? -m : v); }
+  function limitFor(it) {
+    // per gli screenshot: resta dentro il margine creato da `scale` (CSS)
+    return it.max || Math.max(2, it.box.offsetHeight * 0.05);
+  }
+
+  function measure() {
+    var vh = window.innerHeight;
+    items.forEach(function (it) {
+      if (!it.visible) return;
+      var r = it.box.getBoundingClientRect();
+      var top = r.top - (it.box === it.el ? it.cy : 0);   // togli il nostro offset
+      var d = top + r.height / 2 - vh / 2;
+      it.sy = clamp(d * it.speed, it.el.classList.contains('proj-screenshot') ? 10 : it.max);
+    });
+  }
+
+  var raf = null;
+  function frame() {
+    raf = null;
+    var moving = false;
+    items.forEach(function (it) {
+      var lim = limitFor(it);
+      var tx = clamp(it.mx, lim);
+      var ty = clamp(it.sy + it.my, it.el.classList.contains('proj-screenshot') ? lim : 9999);
+      var nx = it.cx + (tx - it.cx) * 0.18;
+      var ny = it.cy + (ty - it.cy) * 0.18;
+      if (Math.abs(tx - nx) < 0.05) nx = tx;
+      if (Math.abs(ty - ny) < 0.05) ny = ty;
+      if (nx !== it.cx || ny !== it.cy) {
+        it.cx = nx; it.cy = ny;
+        it.el.style.translate = nx.toFixed(2) + 'px ' + ny.toFixed(2) + 'px';
+        moving = true;
+      }
+    });
+    if (moving) raf = requestAnimationFrame(frame);
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+  function onScroll() { measure(); kick(); }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+  onScroll();
+
+  if (!fine) return;
+
+  /* ---- Col mouse: livelli interni che seguono il cursore ---- */
+  var CARD_SEL = '.portfolio-card, .service-card, .feature-item, .service-detail-card, .collab-card';
+  document.querySelectorAll(CARD_SEL).forEach(function (card) {
+    var layers = items.filter(function (it) { return it.mouse && card.contains(it.el); });
+    if (!layers.length) return;
+    card.addEventListener('mousemove', function (e) {
+      var r = card.getBoundingClientRect();
+      var nx = (e.clientX - r.left) / r.width - 0.5;
+      var ny = (e.clientY - r.top) / r.height - 0.5;
+      layers.forEach(function (it) {
+        // lo screenshot va in direzione opposta (sta "dietro"), le icone verso il cursore
+        var dir = it.el.classList.contains('proj-screenshot') ? -1 : 1;
+        it.mx = nx * 2 * it.mouse * dir;
+        it.my = ny * 2 * it.mouse * dir;
+      });
+      kick();
+    });
+    card.addEventListener('mouseleave', function () {
+      layers.forEach(function (it) { it.mx = 0; it.my = 0; });
+      kick();
+    });
+  });
+
+  /* ---- Col mouse: inclinazione 3D delle card (come le card servizi) ---- */
+  [['.portfolio-card', 4], ['.feature-item', 6]].forEach(function (cfg) {
+    document.querySelectorAll(cfg[0]).forEach(function (card) {
+      var resetTimer = null;
+      card.addEventListener('mousemove', function (e) {
+        clearTimeout(resetTimer);
+        var r = card.getBoundingClientRect();
+        var dx = (e.clientX - r.left - r.width / 2) / (r.width / 2);
+        var dy = (e.clientY - r.top - r.height / 2) / (r.height / 2);
+        card.style.transition = 'transform 0.1s ease-out, border-color 0.4s ease, box-shadow 0.4s ease';
+        card.style.transform = 'perspective(900px) rotateX(' + (-dy * cfg[1]).toFixed(2) +
+          'deg) rotateY(' + (dx * cfg[1]).toFixed(2) + 'deg)';
+      });
+      card.addEventListener('mouseleave', function () {
+        card.style.transition = 'transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.4s ease, box-shadow 0.4s ease';
+        card.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg)';
+        // a molla finita restituisce il controllo al CSS (reveal, hover)
+        resetTimer = setTimeout(function () {
+          card.style.transform = '';
+          card.style.transition = '';
+        }, 520);
+      });
+    });
+  });
+})();

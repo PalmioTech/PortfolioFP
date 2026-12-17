@@ -4762,3 +4762,20 @@ body.pv-lock { overflow: hidden; }
 @media (min-width: 1024px) {
   .container { padding-left: calc(clamp(1.25rem, 5vw, 4.5rem) + 4.5rem); }
 }
+
+/* ============================================================
+   MICRO-SUONI — pulsante on/off nella navbar
+   (eredita forma e colori da .navbar__theme-toggle)
+   ============================================================ */
+.navbar__sound-toggle .sound-icon { transition: transform var(--dur-base) var(--ease-out); }
+.navbar__sound-toggle .sound-icon--on { display: none; }
+.navbar__sound-toggle.is-on .sound-icon--on { display: block; }
+.navbar__sound-toggle.is-on .sound-icon--off { display: none; }
+.navbar__sound-toggle.is-on { color: var(--color-accent); }
+.navbar__sound-toggle:hover .sound-icon { transform: scale(1.12); }
+
+/* ============================================================
+   PARALLASSE — margine per far scorrere gli screenshot dei progetti
+   (la classe .fp-parallax la mette main.js, solo senza reduced-motion)
+   ============================================================ */
+.fp-parallax .proj-screenshot { scale: 1.12; }

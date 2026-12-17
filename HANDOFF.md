@@ -32,6 +32,19 @@ ancorato + bottom-sheet wizard), ora live. Vedi **Current progress**.
 
 ## Current progress (fatto, tutto già live su main)
 ### Questa sessione (recente → vecchio)
+- **Micro-suoni + parallasse** (dic 2026), due IIFE in coda a `main.js` + 2 sezioni
+  in coda a `style.css`:
+  - **Suoni**: Web Audio sintetizzato (nessun file). **Spenti di default**; pulsante
+    altoparlante `.navbar__sound-toggle` iniettato via JS dopo `#themeToggle`, stato in
+    `localStorage` `fp-sound`. Suoni: hover (solo mouse, throttle 70ms), clic, whoosh
+    sul cambio pagina, switch tema, on/off, esito form (`showMessage` lancia
+    `CustomEvent('fp:sound')`). Hover mai accodati prima dello sblocco audio.
+  - **Parallasse**: usa la proprietà CSS **`translate`** (non `transform`) → non tocca
+    reveal/hover/tilt. Scroll: glow hero/CTA, `.section-label`, icone card, screenshot
+    progetti (`.fp-parallax .proj-screenshot { scale:1.12 }` per il margine). Mouse
+    (solo `hover:hover` + `pointer:fine`): livelli interni alle card + tilt 3D di
+    `.portfolio-card` e `.feature-item` (inline transform rimosso dopo il mouseleave).
+    Tutto spento con `prefers-reduced-motion`.
 - **MetanApp — badge store** (set 2026): badge "Scarica su App Store / Google Play"
   su `metanapp/index.html` (`.store-badge`, full-size) **e** sulla card MetanApp in
   `portfolio.html` (`.pc-store`, compatta single-line). Loghi Apple/Google **SVG
